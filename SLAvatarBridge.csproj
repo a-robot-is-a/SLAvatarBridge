@@ -7,4 +7,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <PackageReference Include="OpenMetaverse" Version="0.9.3.3318" />
+  </ItemGroup>
+
 </Project>
