@@ -20,8 +20,8 @@ A bridge between Second Life avatars and AI systems using OpenMetaverse and .NET
 ## Technology
 
 - C#
-- .NET
-- OpenMetaverse
+- .NET 10
+- LibreMetaverse 3.5.1
 
 ## Project Status
 

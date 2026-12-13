@@ -8,7 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="OpenMetaverse" Version="0.9.3.3318" />
+    <PackageReference Include="LibreMetaverse" Version="3.5.1" />
   </ItemGroup>
 
 </Project>
