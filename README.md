@@ -1,6 +1,6 @@
 # SLAvatarBridge
 
-A bridge between Second Life avatars and AI systems using OpenMetaverse and .NET.
+A bridge between Second Life avatars and AI systems using LibreMetaverse and .NET.
 
 ## Features
 
