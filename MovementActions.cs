@@ -15,9 +15,11 @@ namespace SLAvatarBridge
     {
         private readonly GridClient _client;
         private AgentAction _currentAction = AgentAction.Stop;
+        private double _currentYaw = 0.0;
+        private bool _yawInitialized = false;
 
-        // Drehwinkel pro Tick in Radiant (0.26f rad ≈ 15 Grad; bei 10 Hz = 150 Grad/Sekunde)
-        private const float TurnStepRad = 0.26f;
+        // Drehwinkel pro Tick in Radiant (0.26 rad ≈ 15 Grad)
+        private const double TurnStepRad = 0.26;
 
         public MovementActions(GridClient client)
         {
@@ -31,52 +33,52 @@ namespace SLAvatarBridge
                 actionId = (int)AgentAction.Stop;
             }
 
+            // Beim ersten Aufruf aktuellen Server-Winkel übernehmen
+            if (!_yawInitialized)
+            {
+                _client.Self.SimRotation.GetEulerAngles(out _, out _, out float initialYaw);
+                _currentYaw = initialYaw;
+                _yawInitialized = true;
+            }
+
             AgentAction nextAction = (AgentAction)actionId;
 
-            // Bei Drehungen NICHT abbrechen, wenn nextAction == _currentAction,
-            // damit er sich bei wiederholtem Befehl weiterdreht!
-            if (nextAction == _currentAction && nextAction != AgentAction.TurnLeft && nextAction != AgentAction.TurnRight)
+            if (nextAction == _currentAction &&
+                nextAction != AgentAction.TurnLeft &&
+                nextAction != AgentAction.TurnRight)
+            {
                 return;
+            }
 
             ResetAllFlags();
 
             switch (nextAction)
             {
                 case AgentAction.Stop:
+                    _client.Self.Movement.SendUpdate();
                     break;
 
                 case AgentAction.Forward:
                     _client.Self.Movement.AtPos = true;
+                    _client.Self.Movement.SendUpdate();
                     break;
 
                 case AgentAction.TurnLeft:
                     _client.Self.Movement.TurnLeft = true;
-                    RotateAvatar(TurnStepRad); // Gegen den Uhrzeigersinn (+Yaw)
+                    _currentYaw = NormalizeAngle(_currentYaw + TurnStepRad);
+                    // Aktualisiert BodyRotation, HeadRotation UND Camera.AtAxis/LeftAxis!
+                    _client.Self.Movement.UpdateFromHeading(_currentYaw, true);
                     break;
 
                 case AgentAction.TurnRight:
                     _client.Self.Movement.TurnRight = true;
-                    RotateAvatar(-TurnStepRad); // Im Uhrzeigersinn (-Yaw)
+                    _currentYaw = NormalizeAngle(_currentYaw - TurnStepRad);
+                    _client.Self.Movement.UpdateFromHeading(_currentYaw, true);
                     break;
             }
 
-            _client.Self.Movement.SendUpdate();
             _currentAction = nextAction;
-
-            Console.WriteLine($"[MOVE] Action: {nextAction}");
-        }
-
-        private void RotateAvatar(float deltaYawRad)
-        {
-            // Aktuellen Yaw-Winkel aus der Avatar-Rotation auslesen
-            _client.Self.SimRotation.GetEulerAngles(out _, out _, out float currentYaw);
-
-            // Neuen Winkel berechnen und als Quaternion setzen
-            float newYaw = currentYaw + deltaYawRad;
-            Quaternion newRot = Quaternion.CreateFromEulers(0f, 0f, newYaw);
-
-            _client.Self.Movement.BodyRotation = newRot;
-            _client.Self.Movement.HeadRotation = newRot;
+            Console.WriteLine($"[MOVE] Action: {nextAction} | Yaw: {_currentYaw:F2} rad");
         }
 
         public void EmergencyStop()
@@ -93,6 +95,13 @@ namespace SLAvatarBridge
             _client.Self.Movement.AtNeg = false;
             _client.Self.Movement.TurnLeft = false;
             _client.Self.Movement.TurnRight = false;
+        }
+
+        private static double NormalizeAngle(double angle)
+        {
+            while (angle > Math.PI) angle -= 2 * Math.PI;
+            while (angle < -Math.PI) angle += 2 * Math.PI;
+            return angle;
         }
     }
 }
