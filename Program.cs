@@ -18,10 +18,7 @@ namespace SLAvatarBridge
         {
             using var shutdownCts = new CancellationTokenSource();
 
-            client.Network.Disconnected += (sender, e) =>
-            {
-                disconnectedTcs.TrySetResult(true);
-            };
+            client.Network.Disconnected += (sender, e) => disconnectedTcs.TrySetResult(true);
 
             Console.CancelKeyPress += (s, e) =>
             {
@@ -35,13 +32,11 @@ namespace SLAvatarBridge
             };
 
             Console.WriteLine("========================================");
-            Console.WriteLine("       WELCOME TO CHAT BOT              ");
+            Console.WriteLine("       WELCOME TO SL AVATAR BRIDGE      ");
             Console.WriteLine("========================================");
-            Console.WriteLine("Please enter your credentials");
 
             Console.WriteLine("\n[INPUT] Please type your Username and press Enter:");
             string firstName = Console.ReadLine() ?? "";
-
             string lastName = "Resident";
 
             Console.WriteLine("\n[INPUT] Please type your Password and press Enter:");
@@ -54,14 +49,11 @@ namespace SLAvatarBridge
                 firstName,
                 lastName,
                 password,
-                "SimpleChatBot",
+                "SLAvatarBridge",
                 "1.0"
             );
 
             Console.WriteLine("\n[STATUS] Attempting to log in... Please wait.");
-
-            client.Self.ChatFromSimulator += OnChat;
-            var perception = new SimplePerceptionSensor(client);
 
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             bool ok = await client.Network.LoginAsync(login, timeout.Token);
@@ -69,19 +61,17 @@ namespace SLAvatarBridge
             if (!ok)
             {
                 Console.WriteLine($"\n[ERROR] Login failed. {client.Network.LoginMessage}");
-                Console.WriteLine("Press any key to exit.");
-                Console.ReadKey();
                 return;
             }
 
             Console.WriteLine("\n[SUCCESS] Connected to the grid.");
-            Console.WriteLine("Instructions: Type your message and press Enter to send.");
+            Console.WriteLine("Commands: '0'=Stop, '1'=Forward, '2'=Left, '3'=Right, 'scan'=Test Lidar");
             Console.WriteLine("To exit, press Enter on an empty line or Ctrl+C.");
             Console.WriteLine("----------------------------------------\n");
-            Console.WriteLine("[STATUS] Chat active.");
 
-            // connecting the movements
+            // Initialisierung von Bewegung & Sensor
             var movement = new MovementActions(client);
+            var sensor = new SimplePerceptionSensor(client);
 
             try
             {
@@ -92,28 +82,22 @@ namespace SLAvatarBridge
                     if (line == null || string.IsNullOrWhiteSpace(line))
                         break;
 
-                    //client.Self.Chat(line, 0, ChatType.Normal);
-                    // movements test
-                    if (line.Equals("forward", StringComparison.OrdinalIgnoreCase))
+                    string cmd = line.Trim();
+
+                    // 1. Bewegungstest über Action-IDs (0..3)
+                    if (int.TryParse(cmd, out int actionId) && actionId >= 0 && actionId <= 3)
                     {
-                        movement.Forward();
+                        movement.ExecuteAction(actionId);
                     }
-                    else if (line.Equals("back", StringComparison.OrdinalIgnoreCase))
+                    // 2. Sensor-Test (zeigt Lidar + Target-Werte an)
+                    else if (cmd.Equals("scan", StringComparison.OrdinalIgnoreCase))
                     {
-                        movement.Backward();
+                        var scan = sensor.Scan("AI_Target");
+                        float[] obs = BuildObservationVector(scan);
+                        Console.WriteLine($"[LIDAR] Tracked Objects: {sensor.TrackedObjectCount} | TargetFound: {scan.TargetFound} | Angle: {scan.TargetAngle:F2} | Dist: {scan.TargetDistance:F2}");
+                        Console.WriteLine($"[OBS19] FrontRay: {obs[0]:F2} | LeftRay: {obs[4]:F2} | BackRay: {obs[8]:F2} | RightRay: {obs[12]:F2}");
                     }
-                    else if (line.Equals("stop", StringComparison.OrdinalIgnoreCase))
-                    {
-                        movement.Stop();
-                    }
-                    else if (line.Equals("scan", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var result = perception.Scan("AI_Target");
-                        Console.WriteLine($"[LIDAR] Objekte im Speicher: {perception.TrackedObjectCount}");
-                        Console.WriteLine($"[LIDAR] Ziel 'AI_Target' gefunden: {result.TargetFound} | Distanz: {result.TargetDistance:F2} | Winkel: {result.TargetAngle:F2}");
-                        Console.WriteLine($"[LIDAR] Strahlen (0=Vorne, 4=Links, 8=Hinten, 12=Rechts):");
-                        Console.WriteLine("        " + string.Join(" | ", result.RayDistances.Select((d, i) => $"{i}:{d:F2}")));
-                    }
+                    // 3. Normaler Chat
                     else
                     {
                         client.Self.Chat(line, 0, ChatType.Normal);
@@ -122,8 +106,20 @@ namespace SLAvatarBridge
             }
             finally
             {
+                movement.EmergencyStop();
                 await CleanUpAsync();
             }
+        }
+
+        // Baut das fertige float[19]-Array für das neuronale Netz
+        static float[] BuildObservationVector(LidarScanResult scan)
+        {
+            float[] obs = new float[19];
+            Array.Copy(scan.RayDistances, 0, obs, 0, 16);
+            obs[16] = scan.TargetAngle;
+            obs[17] = scan.TargetDistance;
+            obs[18] = scan.TargetFound ? 1.0f : 0.0f;
+            return obs;
         }
 
         static async Task<string?> ReadLineAsync(CancellationToken cancellationToken)
@@ -142,14 +138,10 @@ namespace SLAvatarBridge
         static string ReadPassword()
         {
             StringBuilder sb = new StringBuilder();
-
             while (true)
             {
                 ConsoleKeyInfo key = Console.ReadKey(true);
-
-                if (key.Key == ConsoleKey.Enter)
-                    break;
-
+                if (key.Key == ConsoleKey.Enter) break;
                 if (key.Key == ConsoleKey.Backspace && sb.Length > 0)
                 {
                     sb.Remove(sb.Length - 1, 1);
@@ -161,41 +153,28 @@ namespace SLAvatarBridge
                     Console.Write("*");
                 }
             }
-
             return sb.ToString();
         }
 
         static async Task CleanUpAsync()
         {
-            if (Interlocked.Exchange(ref cleanedUp, 1) == 1)
-                return;
-
-            if (!client.Network.Connected)
-                return;
+            if (Interlocked.Exchange(ref cleanedUp, 1) == 1) return;
+            if (!client.Network.Connected) return;
 
             Console.WriteLine("\n[STATUS] Logging out and closing application...");
             client.Network.Logout();
-
-            await Task.WhenAny(
-                disconnectedTcs.Task,
-                Task.Delay(TimeSpan.FromSeconds(10))
-            );
+            await Task.WhenAny(disconnectedTcs.Task, Task.Delay(TimeSpan.FromSeconds(10)));
         }
 
         static void OnChat(object? sender, ChatEventArgs e)
         {
-            if (string.IsNullOrWhiteSpace(e.Message))
-                return;
-
-            if (e.Message == lastMessage &&
-                (DateTime.Now - lastTime).TotalSeconds < 1)
-                return;
+            if (string.IsNullOrWhiteSpace(e.Message)) return;
+            if (e.Message == lastMessage && (DateTime.Now - lastTime).TotalSeconds < 1) return;
 
             lastMessage = e.Message;
             lastTime = DateTime.Now;
 
-            if (e.SourceID != client.Self.AgentID &&
-                e.SourceType == ChatSourceType.Agent)
+            if (e.SourceID != client.Self.AgentID && e.SourceType == ChatSourceType.Agent)
             {
                 string cleanName = (e.FromName ?? "").Replace("Resident", "").Trim();
                 Console.WriteLine($"[CHAT] {cleanName} says: {e.Message}");

@@ -1,64 +1,75 @@
-﻿using LibreMetaverse;
+﻿using System;
+using LibreMetaverse;
 
 namespace SLAvatarBridge
 {
+    public enum AgentAction
+    {
+        Stop = 0,
+        Forward = 1,
+        TurnLeft = 2,
+        TurnRight = 3
+    }
+
     internal class MovementActions
     {
         private readonly GridClient _client;
+        private AgentAction _currentAction = AgentAction.Stop;
 
         public MovementActions(GridClient client)
         {
             _client = client;
         }
 
-        public void Forward()
+        public void ExecuteAction(int actionId)
         {
-            _client.Self.Movement.AtPos = true;
-            _client.Self.Movement.SendUpdate();
+            if (!Enum.IsDefined(typeof(AgentAction), actionId))
+            {
+                actionId = (int)AgentAction.Stop;
+            }
 
-            Console.WriteLine("[MOVE] Walking forward");
+            AgentAction nextAction = (AgentAction)actionId;
+
+            if (nextAction == _currentAction)
+                return;
+
+            ResetAllFlags();
+
+            switch (nextAction)
+            {
+                case AgentAction.Stop:
+                    break;
+                case AgentAction.Forward:
+                    _client.Self.Movement.AtPos = true;
+                    break;
+                case AgentAction.TurnLeft:
+                    _client.Self.Movement.TurnLeft = true;
+                    break;
+                case AgentAction.TurnRight:
+                    _client.Self.Movement.TurnRight = true;
+                    break;
+            }
+
+            _client.Self.Movement.SendUpdate();
+            _currentAction = nextAction;
+
+            Console.WriteLine($"[MOVE] Action: {nextAction}");
         }
-        public void Backward()
+
+        public void EmergencyStop()
         {
-            _client.Self.Movement.AtNeg = true;
+            ResetAllFlags();
             _client.Self.Movement.SendUpdate();
-
-            Console.WriteLine("[MOVE] Walking backward");
+            _currentAction = AgentAction.Stop;
+            Console.WriteLine("[MOVE] Emergency Stop");
         }
 
-        public void Stop()
+        private void ResetAllFlags()
         {
             _client.Self.Movement.AtPos = false;
             _client.Self.Movement.AtNeg = false;
-
-            _client.Self.Movement.SendUpdate();
-
-            Console.WriteLine("[MOVE] Stopped");
-        }
-
-        public void TurnLeft()
-        {
-            _client.Self.Movement.TurnLeft = true;
-            _client.Self.Movement.SendUpdate();
-
-            Console.WriteLine("[MOVE] Turning left");
-        }
-
-        public void TurnRight()
-        {
-            _client.Self.Movement.TurnRight = true;
-            _client.Self.Movement.SendUpdate();
-
-            Console.WriteLine("[MOVE] Turning right");
-        }
-
-        public void StopTurning()
-        {
             _client.Self.Movement.TurnLeft = false;
             _client.Self.Movement.TurnRight = false;
-            _client.Self.Movement.SendUpdate();
-
-            Console.WriteLine("[MOVE] Stop turning");
         }
     }
 }
