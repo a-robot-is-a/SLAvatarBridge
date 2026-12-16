@@ -18,8 +18,8 @@ namespace SLAvatarBridge
         private double _currentYaw = 0.0;
         private bool _yawInitialized = false;
 
-        // Drehwinkel pro Tick in Radiant (0.26 rad ≈ 15 Grad)
-        private const double TurnStepRad = 0.26;
+        // 0.785 rad = exakt 45 Grad (8 Schritte = 360°, überwindet sofort die Simulator-Schwelle)
+        private const double TurnStepRad = 0.785398;
 
         public MovementActions(GridClient client)
         {
@@ -33,8 +33,7 @@ namespace SLAvatarBridge
                 actionId = (int)AgentAction.Stop;
             }
 
-            // Beim ersten Aufruf aktuellen Server-Winkel übernehmen
-            if (!_yawInitialized)
+            if (!_yawInitialized && _client.Self.SimRotation != Quaternion.Identity)
             {
                 _client.Self.SimRotation.GetEulerAngles(out _, out _, out float initialYaw);
                 _currentYaw = initialYaw;
@@ -66,7 +65,6 @@ namespace SLAvatarBridge
                 case AgentAction.TurnLeft:
                     _client.Self.Movement.TurnLeft = true;
                     _currentYaw = NormalizeAngle(_currentYaw + TurnStepRad);
-                    // Aktualisiert BodyRotation, HeadRotation UND Camera.AtAxis/LeftAxis!
                     _client.Self.Movement.UpdateFromHeading(_currentYaw, true);
                     break;
 
@@ -78,7 +76,7 @@ namespace SLAvatarBridge
             }
 
             _currentAction = nextAction;
-            Console.WriteLine($"[MOVE] Action: {nextAction} | Yaw: {_currentYaw:F2} rad");
+            Console.WriteLine($"[MOVE] Action: {nextAction} | Yaw: {_currentYaw:F2} rad ({_currentYaw * 180 / Math.PI:F0}°)");
         }
 
         public void EmergencyStop()
