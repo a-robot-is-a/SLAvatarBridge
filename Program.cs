@@ -65,13 +65,17 @@ namespace SLAvatarBridge
             }
 
             Console.WriteLine("\n[SUCCESS] Connected to the grid.");
-            Console.WriteLine("Commands: '0'=Stop, '1'=Forward, '2'=Left, '3'=Right, 'scan'=Test Lidar");
+            Console.WriteLine("Commands: '0'=Stop, '1'=Forward, '2'=Left, '3'=Right, 'scan'=Test Lidar, 'ai'=Start AI (Press Space/Enter/Esc to stop)");
             Console.WriteLine("To exit, press Enter on an empty line or Ctrl+C.");
             Console.WriteLine("----------------------------------------\n");
 
-            // Initialisierung von Bewegung & Sensor
+            // Initialisierung von Bewegung, Sensor & KI-Controller
             var movement = new MovementActions(client);
             var sensor = new SimplePerceptionSensor(client);
+            var aiController = new AiController(sensor, movement);
+
+            CancellationTokenSource? aiLoopCts = null;
+            Task? aiLoopTask = null;
 
             try
             {
@@ -93,34 +97,70 @@ namespace SLAvatarBridge
                     else if (cmd.Equals("scan", StringComparison.OrdinalIgnoreCase))
                     {
                         var scan = sensor.Scan("AI_Target");
-                        float[] obs = BuildObservationVector(scan);
+                        float[] obs = AiController.BuildObservationVector(scan);
                         Console.WriteLine($"[LIDAR] Tracked Objects: {sensor.TrackedObjectCount} | TargetFound: {scan.TargetFound} | Angle: {scan.TargetAngle:F2} | Dist: {scan.TargetDistance:F2}");
                         Console.WriteLine($"[OBS19] FrontRay: {obs[0]:F2} | LeftRay: {obs[4]:F2} | BackRay: {obs[8]:F2} | RightRay: {obs[12]:F2}");
                     }
-                    // 3. Normaler Chat
+                    // 3. KI-Steuerung starten (mit Ein-Tasten-Stopp)
+                    else if (cmd.Equals("ai", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (aiLoopTask != null && !aiLoopTask.IsCompleted)
+                        {
+                            Console.WriteLine("[AI] Loop läuft bereits.");
+                            continue;
+                        }
+
+                        aiLoopCts = CancellationTokenSource.CreateLinkedTokenSource(shutdownCts.Token);
+                        aiLoopTask = Task.Run(() => aiController.RunAsync(aiLoopCts.Token));
+                        Console.WriteLine("[AI] KI-Steuerung (10 Hz) gestartet! Drücke [LEERTASTE], [ENTER] oder [ESC] zum sofortigen Stoppen...");
+
+                        // Wartet auf einen einzelnen Tastendruck ohne blinde Texteingabe
+                        await Task.Run(() =>
+                        {
+                            while (!shutdownCts.IsCancellationRequested)
+                            {
+                                if (Console.KeyAvailable)
+                                {
+                                    var key = Console.ReadKey(intercept: true).Key;
+                                    if (key == ConsoleKey.Enter || key == ConsoleKey.Spacebar || key == ConsoleKey.Escape)
+                                        break;
+                                }
+                                Thread.Sleep(50);
+                            }
+                        }, shutdownCts.Token);
+
+                        // Nach Tastendruck sofort sauber anhalten
+                        aiLoopCts.Cancel();
+                        await aiLoopTask;
+                        aiLoopCts.Dispose();
+                        aiLoopCts = null;
+                        aiLoopTask = null;
+
+                        movement.EmergencyStop();
+                        Console.WriteLine("[AI] KI-Steuerung gestoppt. Bereit für neue Befehle.");
+                    }
+                    // 4. Normaler Chat
                     else
                     {
-                        client.Self.Chat(line, 0, ChatType.Normal);
+                        // keep it calm for a moment
+                        //self.chat(line, 0, ChatType.Normal);
                     }
                 }
             }
             finally
             {
+                if (aiLoopCts != null)
+                {
+                    aiLoopCts.Cancel();
+                    if (aiLoopTask != null) await aiLoopTask;
+                    aiLoopCts.Dispose();
+                }
+
                 movement.EmergencyStop();
                 await CleanUpAsync();
             }
         }
-
-        // Baut das fertige float[19]-Array für das neuronale Netz
-        static float[] BuildObservationVector(LidarScanResult scan)
-        {
-            float[] obs = new float[19];
-            Array.Copy(scan.RayDistances, 0, obs, 0, 16);
-            obs[16] = scan.TargetAngle;
-            obs[17] = scan.TargetDistance;
-            obs[18] = scan.TargetFound ? 1.0f : 0.0f;
-            return obs;
-        }
+    
 
         static async Task<string?> ReadLineAsync(CancellationToken cancellationToken)
         {
